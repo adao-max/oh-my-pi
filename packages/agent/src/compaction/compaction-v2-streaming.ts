@@ -37,7 +37,7 @@ import {
 	OPENAI_HEADER_VALUES,
 	OPENAI_HEADERS,
 } from "@oh-my-pi/pi-catalog/wire/codex";
-import { $env, isUnexpectedSocketCloseMessage, logger, ptree, stringifyJson, toError } from "@oh-my-pi/pi-utils";
+import { $env, logger, ptree, stringifyJson, toError } from "@oh-my-pi/pi-utils";
 import { appendAzureApiVersion, resolveAzureOpenAiBaseUrl } from "./azure-openai-endpoint";
 import { prepareBedrockCompactionRequest } from "./bedrock";
 
@@ -708,16 +708,10 @@ function isRetryableCompactionError(error: Error): boolean {
 	if (error instanceof AIError.ProviderHttpError) {
 		return AIError.isTransientStatus(error.status);
 	}
-	const message = error.message.toLowerCase();
-	return (
-		isUnexpectedSocketCloseMessage(message) ||
-		message.includes("stream closed before response.completed") ||
-		message.includes("stream parse failed") ||
-		message.includes("server_error") ||
-		message.includes("internal_error") ||
-		message.includes("overloaded") ||
-		message.includes("service unavailable")
-	);
+	if (AIError.isProviderRetryableError(error)) {
+		return true;
+	}
+	return error.message.toLowerCase().includes("stream parse failed");
 }
 
 // ============================================================================

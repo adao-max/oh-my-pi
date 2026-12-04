@@ -136,6 +136,8 @@ describe("error-id classification", () => {
 		"Upstream stream ended before terminal chunk",
 		"Client network socket disconnected before secure TLS connection was established",
 		"EPROTO: The TLS handshake failed. Does the server speak TLS on this port?",
+		"WebSocket connection to 'wss://api.openai.com/v1/responses' failed: TLS handshake failed: error:10000410:SSL routines:OPENSSL_internal:SSLV3_ALERT_HANDSHAKE_FAILURE",
+		"error:10000410:SSL routines:OPENSSL_internal:SSLV3_ALERT_HANDSHAKE_FAILURE",
 	])("classifies statusless stream-drop families as transient + retryable on both paths: %s", errorMessage => {
 		const id = AIError.classifyMessage(message({ errorMessage }));
 		expect(AIError.is(id, AIError.Flag.Transient)).toBe(true);
@@ -433,5 +435,34 @@ describe("error-id classification", () => {
 		);
 		expect(AIError.is(clientDenied, AIError.Flag.Timeout)).toBe(false);
 		expect(AIError.retriable(clientDenied)).toBe(false);
+	});
+
+	it("classifies code-only transport and OpenSSL alert errors as transient while honoring terminal 4xx guards", () => {
+		for (const error of [
+			Object.assign(new Error("SSL alert number 40"), { code: "EPROTO" }),
+			Object.assign(new Error("SSL handshake alert"), { code: "ERR_SSL_SSLV3_ALERT_HANDSHAKE_FAILURE" }),
+		]) {
+			const id = AIError.classify(error, "openai-responses");
+			expect(AIError.is(id, AIError.Flag.Transient)).toBe(true);
+			expect(AIError.is(id, AIError.Flag.Timeout)).toBe(false);
+			expect(AIError.retriable(id)).toBe(true);
+			expect(AIError.isProviderRetryableError(error)).toBe(true);
+		}
+
+		for (const errorStatus of [400, 401] as const) {
+			const statusText = "EPROTO: The TLS handshake failed";
+			const textDenied = AIError.classifyMessage(message({ errorStatus, errorMessage: statusText }));
+			expect(AIError.is(textDenied, AIError.Flag.Transient)).toBe(false);
+			expect(AIError.retriable(textDenied)).toBe(false);
+			expect(AIError.isProviderRetryableError(new AIError.ProviderHttpError(statusText, errorStatus))).toBe(false);
+
+			const wrapped = new AIError.ProviderHttpError("Request rejected", errorStatus, {
+				cause: Object.assign(new Error("SSL alert number 40"), { code: "EPROTO" }),
+			});
+			const wrappedId = AIError.classify(wrapped, "openai-responses");
+			expect(AIError.is(wrappedId, AIError.Flag.Transient)).toBe(false);
+			expect(AIError.retriable(wrappedId)).toBe(false);
+			expect(AIError.isProviderRetryableError(wrapped)).toBe(false);
+		}
 	});
 });

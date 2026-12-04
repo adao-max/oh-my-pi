@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- Retry OpenAI Responses V2 remote compaction when a request hits `EPROTO` or another transient transport failure ([#21689](https://github.com/can1357/oh-my-pi/pull/21689) by [@adao-max](https://github.com/adao-max)).
+
 ## [19.4.2] - 2026-12-03
 
 ### Breaking Changes

@@ -1227,6 +1227,11 @@ describe("requestCompactionV2Streaming", () => {
 		...["The socket connection was closed unexpectedly", "socket connection closed unexpectedly"].map(
 			message => [message, () => Promise.reject(new Error(message))] as [string, () => Promise<Response>],
 		),
+		[
+			"EPROTO TLS handshake",
+			() =>
+				Promise.reject(new TypeError("EPROTO: The TLS handshake failed. Does the server speak TLS on this port?")),
+		],
 		["HTTP 500", () => new Response("try again", { status: 500, statusText: "Internal Server Error" })],
 	])("retries a transient V2 failure with a fresh attempt: %s", async (_name, fail) => {
 		const model = v2Model();

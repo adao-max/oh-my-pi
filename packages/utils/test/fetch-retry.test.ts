@@ -3,6 +3,7 @@ import {
 	extractRetryHint,
 	type FetchWithRetryOptions,
 	fetchWithRetry,
+	isRetryableError,
 	isUnexpectedSocketCloseMessage,
 } from "@oh-my-pi/pi-utils/fetch-retry";
 
@@ -26,6 +27,53 @@ describe("isUnexpectedSocketCloseMessage", () => {
 		expect(isUnexpectedSocketCloseMessage("validation failed because socket is closed to remote control")).toBe(
 			false,
 		);
+	});
+});
+
+describe("isRetryableError", () => {
+	// Direct consumers of isRetryableError (including pi-ai's fallback path) would treat transient TLS/socket drops as terminal if any branch regresses.
+	it.each([
+		["EPROTO message", new TypeError("EPROTO: The TLS handshake failed. Does the server speak TLS on this port?")],
+		[
+			"WebSocket TLS handshake",
+			new Error("WebSocket connection to 'wss://example.com/' failed: TLS handshake failed"),
+		],
+		[
+			"TLS socket disconnect",
+			new Error("Client network socket disconnected before secure TLS connection was established"),
+		],
+		["FailedToOpenSocket", new Error("FailedToOpenSocket")],
+		["ECONNRESET", new Error("read ECONNRESET")],
+		["ETIMEDOUT", new Error("connect ETIMEDOUT")],
+		["EPROTO code only", Object.assign(new Error("SSL alert number 40"), { code: "EPROTO" })],
+		[
+			"OpenSSL handshake alert code",
+			Object.assign(new Error("error:10000410:SSL routines:OPENSSL_internal:SSLV3_ALERT_HANDSHAKE_FAILURE"), {
+				code: "ERR_SSL_SSLV3_ALERT_HANDSHAKE_FAILURE",
+			}),
+		],
+	] as const)("retries transient socket, errno, and TLS diagnostics: %s", (_label, error) => {
+		expect(isRetryableError(error)).toBe(true);
+	});
+
+	// Statusless transport diagnostics whose text includes validation substrings must still retry instead of being vetoed.
+	it.each([
+		["write EPROTO: unsupported protocol", new Error("write EPROTO: unsupported protocol")],
+		["TLS handshake failed: invalid peer certificate", new Error("TLS handshake failed: invalid peer certificate")],
+		["DNS host not found (ENOTFOUND)", new Error("DNS host not found (ENOTFOUND)")],
+	] as const)("keeps statusless transport diagnostics retryable past validation keywords: %s", (_label, error) => {
+		expect(isRetryableError(error)).toBe(true);
+	});
+
+	// Terminal 4xx responses and pure client validation errors must fail fast even if transport keywords appear in the body.
+	it.each([
+		["400 status property", Object.assign(new Error("EPROTO: The TLS handshake failed"), { status: 400 })],
+		["401 status with EPROTO code", Object.assign(new Error("SSL alert number 40"), { code: "EPROTO", status: 401 })],
+		["HTTP 403 text", new Error("HTTP 403: tls handshake")],
+		["validation schema", new Error("Invalid schema: missing required field")],
+		["validation with rate_limit prose", new Error("Validation failed: invalid rate_limit parameter")],
+	] as const)("rejects terminal 4xx and validation errors: %s", (_label, error) => {
+		expect(isRetryableError(error)).toBe(false);
 	});
 });
 

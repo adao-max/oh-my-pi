@@ -583,17 +583,36 @@ export function isUnexpectedSocketCloseMessage(message: string): boolean {
 	);
 }
 
+const TRANSIENT_TRANSPORT_CODE_PATTERN =
+	/^(?:E(?:PROTO|TIMEOUT|TIMEDOUT|NOTFOUND|NETUNREACH|HOSTUNREACH|AI_AGAIN|CONNABORTED|CONNREFUSED|CONNRESET|PIPE)|UND_ERR_(?:BODY_TIMEOUT|CLOSED|CONNECT_TIMEOUT|HEADERS_TIMEOUT|SOCKET)|FailedToOpenSocket|(?:ERR_SSL_|ERR_TLS_)?(?:SSL|TLS)[A-Z0-9]*_ALERT_[A-Z0-9_]+)$/i;
+
+const TRANSIENT_TRANSPORT_DIAGNOSTIC_PATTERN =
+	/socket hang up|tls handshake|disconnected before secure tls connection was established|\bFailedToOpenSocket\b|\bE(?:PROTO|TIMEOUT|TIMEDOUT|NOTFOUND|NETUNREACH|HOSTUNREACH|AI_AGAIN|CONNABORTED|CONNREFUSED|CONNRESET|PIPE)\b|\bUND_ERR_(?:BODY_TIMEOUT|CLOSED|CONNECT_TIMEOUT|HEADERS_TIMEOUT|SOCKET)\b|\b(?:ERR_SSL_|ERR_TLS_)?(?:SSL|TLS)[A-Z0-9]*_ALERT_[A-Z0-9_]+\b|HTTP2(?:StreamReset|RefusedStream|EnhanceYourCalm)/i;
+
 const TRANSIENT_MESSAGE_PATTERN =
-	/overloaded|rate.?limit|too many requests|service.?unavailable|server error|internal error|connection.?error|unable to connect|fetch failed|network error|stream stall|other side closed|socket hang up|tls handshake|disconnected before secure tls connection was established|\bFailedToOpenSocket\b|\bE(?:PROTO|TIMEOUT|TIMEDOUT|NOTFOUND|NETUNREACH|HOSTUNREACH|AI_AGAIN|CONNABORTED|CONNREFUSED|CONNRESET|PIPE)\b|HTTP2(?:StreamReset|RefusedStream|EnhanceYourCalm)/i;
+	/overloaded|rate.?limit|too many requests|service.?unavailable|server error|internal error|connection.?error|unable to connect|fetch failed|network error|stream stall|other side closed/i;
 
 const VALIDATION_MESSAGE_PATTERN =
 	/invalid|validation|bad request|unsupported|schema|missing required|not found|unauthorized|forbidden/i;
 
+function hasTransientTransportCode(error: unknown, depth = 0): boolean {
+	if (!error || typeof error !== "object" || depth > 2) return false;
+	if ("code" in error && typeof error.code === "string" && TRANSIENT_TRANSPORT_CODE_PATTERN.test(error.code)) {
+		return true;
+	}
+	if ("cause" in error && hasTransientTransportCode(error.cause, depth + 1)) return true;
+	if ("errors" in error && Array.isArray(error.errors)) {
+		return error.errors.slice(0, 4).some(nested => hasTransientTransportCode(nested, depth + 1));
+	}
+	return false;
+}
+
 /**
  * Identify errors that should be retried: aborts/timeouts in the error name or
- * message, retryable HTTP statuses (see `isRetryableStatus`), unexpected socket
- * closes, and the standard transient phrases. 4xx statuses other than 408/429
- * and validation-shaped messages short-circuit to `false`.
+ * message, retryable HTTP statuses (see `isRetryableStatus`), explicit socket
+ * or TLS transport codes/diagnostics, and the standard transient phrases. 4xx
+ * statuses other than 408/429 short-circuit to `false`, and validation-shaped
+ * messages veto generic transient prose once transport diagnostics are ruled out.
  */
 export function isRetryableError(error: unknown): boolean {
 	const info = error as { message?: string; name?: string } | null;
@@ -607,6 +626,14 @@ export function isRetryableError(error: unknown): boolean {
 		if (status >= 400 && status < 500) return false;
 	}
 
+	if (
+		hasTransientTransportCode(error) ||
+		isUnexpectedSocketCloseMessage(message) ||
+		TRANSIENT_TRANSPORT_DIAGNOSTIC_PATTERN.test(message)
+	) {
+		return true;
+	}
+
 	if (VALIDATION_MESSAGE_PATTERN.test(message)) return false;
-	return isUnexpectedSocketCloseMessage(message) || TRANSIENT_MESSAGE_PATTERN.test(message);
+	return TRANSIENT_MESSAGE_PATTERN.test(message);
 }

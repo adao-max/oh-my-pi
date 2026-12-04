@@ -4,7 +4,7 @@
 
 ### Fixed
 
-- Classify `EPROTO` and TLS handshake failures as transient transport errors so provider streams and OAuth refreshes retry instead of failing immediately ([#21689](https://github.com/can1357/oh-my-pi/pull/21689) by [@adao-max](https://github.com/adao-max)).
+- Retry provider requests that fail with `EPROTO` or TLS handshake errors instead of ending the turn immediately, and keep OAuth credentials enabled when a token refresh hits a transient TLS drop ([#21689](https://github.com/can1357/oh-my-pi/pull/21689) by [@adao-max](https://github.com/adao-max)).
 
 ## [19.4.3] - 2026-12-04
 

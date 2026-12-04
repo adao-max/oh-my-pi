@@ -16,6 +16,9 @@ it.each([
 	["OAuth token refresh timed out for provider: anthropic", false],
 	["401 unauthorized — 429 too many requests", false],
 	["502 bad gateway (was 401 upstream)", false],
+	["401 unauthorized — EPROTO: The TLS handshake failed", false],
+	["HTTP 401 Unauthorized (wireProtocol=v2)", true],
+	["HTTP 401 Unauthorized request_id=req_9eProto12", true],
 ] as const)("classifies OAuth refresh failure %j as definitive=%s", (message, expected) => {
 	expect(isDefinitiveOAuthFailure(message)).toBe(expected);
 });
